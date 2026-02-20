@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <title>Установка вкладки “Документы”</title>
+  <style>
+    body{font-family:Arial, sans-serif; padding:12px}
+    pre{background:#f6f6f6; padding:12px; border-radius:8px; white-space:pre-wrap}
+  </style>
+</head>
+<body>
+<h3>Установка вкладки “Документы”</h3>
+<p>Откройте эту страницу <b>один раз</b> внутри Bitrix24 (как страницу приложения). Она привяжет вкладку “Документы” в карточке сделки.</p>
+<pre id="log">Старт…</pre>
+
+<script src="https://api.bitrix24.com/api/v1/"></script>
+<script>
+  // TAB_URL вычисляется автоматически: tab.html лежит рядом с install.html на том же домене.
+  const TAB_URL = window.location.origin + "/tab.html";
+
+  function log(msg){ document.getElementById('log').textContent += "\n" + msg; }
+
+  BX24.init(function(){
+    log("BX24.init OK");
+    log("TAB_URL = " + TAB_URL);
+
+    // 1) Снимем старые привязки (если были), зарегистрированные ЭТИМ приложением
+    BX24.callMethod('placement.unbind', { PLACEMENT: 'CRM_DEAL_DETAIL_TAB' }, function(rUnbind){
+      if(rUnbind.error()) log("placement.unbind: " + rUnbind.error());
+      else log("placement.unbind: OK");
+
+      // 2) Привяжем вкладку “Документы”
+      BX24.callMethod('placement.bind', {
+        PLACEMENT: 'CRM_DEAL_DETAIL_TAB',
+        HANDLER: TAB_URL,
+        TITLE: 'Документы'
+      }, function(rBind){
+        if(rBind.error()){
+          log("placement.bind ERROR: " + rBind.error());
+          return;
+        }
+        log("placement.bind OK. Вкладка должна появиться в сделках.");
+
+        // 3) Завершим установку (если поддерживается типом приложения)
+        try{
+          BX24.installFinish();
+          log("installFinish вызван (если поддерживается).");
+        } catch(e){
+          log("installFinish не поддерживается: " + e);
+        }
+      });
+    });
+  });
+</script>
+</body>
+</html>

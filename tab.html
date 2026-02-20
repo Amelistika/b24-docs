@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <title>Документы сделки</title>
+  <style>
+    body{font-family:Arial, sans-serif; padding:12px}
+    .row{display:flex; gap:8px; margin-bottom:12px}
+    button{padding:8px 10px}
+    .box{border:1px solid #ddd; border-radius:8px; padding:12px; margin-bottom:12px}
+    .muted{color:#666; font-size:12px}
+    ul{margin:8px 0 0 18px}
+    li{margin:6px 0}
+  </style>
+</head>
+<body>
+
+<h3 id="title">Документы</h3>
+<div class="muted">Раздел 1 — файлы из комментариев. Раздел 2 — файлы из активностей (письма/звонки/дела).</div>
+
+<div class="row">
+  <button onclick="loadTimelineFiles()">Обновить “Файлы сделки”</button>
+  <button onclick="loadActivityFiles()">Показать “Файлы из активностей”</button>
+</div>
+
+<div class="box">
+  <h4 style="margin:0 0 6px 0;">Файлы сделки (из комментариев таймлайна)</h4>
+  <div id="timelineStatus" class="muted">—</div>
+  <ul id="timelineList"></ul>
+</div>
+
+<div class="box">
+  <h4 style="margin:0 0 6px 0;">Файлы из активностей</h4>
+  <div id="actStatus" class="muted">Нажмите кнопку выше, чтобы загрузить</div>
+  <ul id="actList"></ul>
+</div>
+
+<script src="https://api.bitrix24.com/api/v1/"></script>
+<script>
+  // ID сделки приходит в PLACEMENT_OPTIONS как JSON {"ID":"1044"}
+  const opts = (() => { 
+    try { return JSON.parse((window.PLACEMENT_OPTIONS || "{}")); } 
+    catch(e){ return {}; } 
+  })();
+  const DEAL_ID = Number(opts.ID || 0);
+
+  function setText(id, txt){ document.getElementById(id).textContent = txt; }
+  function clearList(id){ document.getElementById(id).innerHTML = ''; }
+  function addLi(listId, html){
+    const li = document.createElement('li');
+    li.innerHTML = html;
+    document.getElementById(listId).appendChild(li);
+  }
+  function prettySize(bytes){
+    const n = Number(bytes || 0);
+    if(!n) return '';
+    const kb = n/1024;
+    if(kb < 1024) return kb.toFixed(1) + ' KB';
+    return (kb/1024).toFixed(1) + ' MB';
+  }
+  function escapeHtml(s){
+    return String(s)
+      .replaceAll('&','&amp;')
+      .replaceAll('<','&lt;')
+      .replaceAll('>','&gt;')
+      .replaceAll('"','&quot;')
+      .replaceAll("'","&#039;");
+  }
+
+  BX24.init(function(){
+    if(!DEAL_ID){
+      setText('timelineStatus', 'Не удалось получить ID сделки (откройте эту страницу именно как вкладку в сделке).');
+      return;
+    }
+    document.getElementById('title').textContent = 'Документы по сделке #' + DEAL_ID;
+    loadTimelineFiles();
+  });
+
+  // 1) Файлы из комментариев таймлайна: crm.timeline.comment.list -> FILES (urlShow/urlDownload)
+  function loadTimelineFiles(){
+    clearList('timelineList');
+    setText('timelineStatus', 'Загрузка…');
+
+    const filesMap = new Map();
+
+    BX24.callMethod('crm.timeline.comment.list', {
+      filter: { ENTITY_ID: DEAL_ID, ENTITY_TYPE: 'deal' },
+      select: [ 'ID', 'FILES' ],
+      order: { ID: 'DESC' }
+    }, function(res){
+      if(res.error()){
+        setText('timelineStatus', 'Ошибка: ' + res.error());
+        return;
+      }
+
+      const comments = res.data() || [];
+      for(const c of comments){
+        const files = c.FILES || {};
+        for(const k in files){
+          const f = files[k];
+          if(!f || !f.id) continue;
+          filesMap.set(String(f.id), f);
+        }
+      }
+
+      const arr = Array.from(filesMap.values());
+      setText('timelineStatus', 'Найдено файлов: ' + arr.length);
+
+      if(arr.length === 0){
+        addLi('timelineList', '<span class="muted">Файлы не найдены. Добавьте файл в комментарий таймлайна сделки.</span>');
+      } else {
+        for(const f of arr){
+          const name = f.name || ('file_' + f.id);
+          const size = prettySize(f.size);
+          const url = f.urlDownload || f.urlShow || '';
+          const a = url ? `<a target="_blank" href="${url}">${escapeHtml(name)}</a>` : escapeHtml(name);
+          addLi('timelineList', `${a} <span class="muted">${size ? '('+size+')' : ''}</span>`);
+        }
+      }
+
+      BX24.resizeWindow(document.body.scrollWidth, document.body.scrollHeight);
+    });
+  }
+
+  // 2) Файлы из активностей: crm.activity.list -> STORAGE_ELEMENT_IDS/FILES -> disk.file.get
+  function loadActivityFiles(){
+    clearList('actList');
+    setText('actStatus', 'Загрузка активностей…');
+
+    BX24.callMethod('crm.activity.list', {
+      order: { ID: 'DESC' },
+      filter: { BINDINGS: [ { OWNER_TYPE_ID: 2, OWNER_ID: DEAL_ID } ] }, // 2=deal
+      select: [ 'ID', 'FILES', 'STORAGE_ELEMENT_IDS' ]
+    }, function(res){
+      if(res.error()){
+        setText('actStatus', 'Ошибка: ' + res.error());
+        return;
+      }
+
+      const acts = res.data() || [];
+      const fileIds = new Set();
+
+      for(const a of acts){
+        if(Array.isArray(a.STORAGE_ELEMENT_IDS)){
+          for(const id of a.STORAGE_ELEMENT_IDS) fileIds.add(String(id));
+        }
+        if(Array.isArray(a.FILES)){
+          for(const id of a.FILES) fileIds.add(String(id));
+        }
+      }
+
+      const idsArr = Array.from(fileIds).filter(Boolean);
+      if(idsArr.length === 0){
+        setText('actStatus', 'В активностях нет вложений (FILES / STORAGE_ELEMENT_IDS пусты).');
+        return;
+      }
+
+      setText('actStatus', 'Найдено файлов: ' + idsArr.length + '. Получаем ссылки…');
+
+      const results = [];
+      let i = 0;
+
+      function next(){
+        if(i >= idsArr.length){
+          setText('actStatus', 'Готово. Файлов: ' + results.length);
+          for(const f of results){
+            const name = f.NAME || ('file_' + f.ID);
+            const url = f.DOWNLOAD_URL || f.DETAIL_URL || '';
+            const a = url ? `<a target="_blank" href="${url}">${escapeHtml(name)}</a>` : escapeHtml(name);
+            addLi('actList', `${a} <span class="muted">(${prettySize(f.SIZE)})</span>`);
+          }
+          BX24.resizeWindow(document.body.scrollWidth, document.body.scrollHeight);
+          return;
+        }
+
+        const fileId = Number(idsArr[i++]);
+        BX24.callMethod('disk.file.get', { id: fileId }, function(rFile){
+          if(!rFile.error()){
+            results.push(rFile.data());
+          }
+          next();
+        });
+      }
+
+      next();
+    });
+  }
+</script>
+
+</body>
+</html>
